@@ -19,19 +19,25 @@ in about a minute — see [Try it locally](#try-it-locally-no-credentials-needed
 
 ## Technical Overview & Architecture
 
-Two **Netlify Functions** bridge a zero-dependency **Vanilla JavaScript/HTML5** frontend with a **Google Workspace** and **Telegram API** backend ecosystem. There is no long-running server: each request is handled by a stateless function, and `public/` is served as static files.
+The system uses a **React + TypeScript** browser frontend built with Vite and styled
+with **Tailwind CSS v4**. Two asynchronous **Netlify Functions** integrate with
+**Google Workspace** and the **Telegram API**. There is no long-running server: each
+API request is handled by a stateless function, and Vite builds the frontend into
+static files under `dist/`.
 
-Data persistence is handled by **Google Sheets** via the official Google Sheets API v4, eliminating proprietary database hosting overhead while keeping records directly accessible to administrative stakeholders.
+In normal operation, data persistence is handled by **Google Sheets** through the
+official Google Sheets API v4. In local demo mode, the same API contracts operate on
+fictional fixtures and a temporary local store without contacting Google or Telegram.
 
 ```text
 ┌─────────────────────────┐
 │  Client Web Interface   │
-│ (HTML5 / Vanilla JS API)│
+│  (React + TypeScript)   │
 └────────────┬────────────┘
              │ HTTP POST /api/create-task
              ▼
 ┌─────────────────────────┐
-│   Netlify Functions     │
+│  Netlify Functions API  │
 │ (Password + SA Auth)    │
 └──────┬──────┬──────┬────┘
        │      │      │
@@ -53,6 +59,8 @@ Data persistence is handled by **Google Sheets** via the official Google Sheets 
 3. **Database Logging:** Appends structured event metadata (`Task_ID`, `Task_Name`, `Event_Date`, `Location`, `Description`, `Status`, `Drive_URL`, `Form_QR_URL`, `Created_At`) to the Google Sheet.
 4. **QR Code Generation:** Constructs inline dynamic QR codes for optional feedback and registration forms.
 5. **Real-time Event Broadcasting:** Dispatches formatted HTML notification payloads to designated Telegram channels or groups, with all user-supplied values escaped.
+6. **Event Work Tasks:** Organisers create, edit, assign, set the status of and delete volunteer work tasks for an event. Each task stores the stable ID of its event on a separate `WorkTasks` sheet tab.
+7. **Credential-free Demo Mode:** Serves fictional events and accepts local-only demo tasks without calling Google Workspace or Telegram.
 
 ---
 
@@ -64,26 +72,64 @@ wds-ops-portal/
 ├── .gitignore                # Git exclusion rules (Enforces zero credential leak)
 ├── netlify.toml              # Netlify build, /api/* rewrites, and security headers
 ├── package.json              # Project dependencies and script definitions
+├── vite.config.ts            # React and Tailwind Vite plugins
 ├── lib/
 │   ├── auth.mjs              # Shared-password check (timing-safe, fails closed)
 │   ├── demo.mjs              # DEMO_MODE activation and demo task store
 │   ├── google.mjs            # Sheets and Drive service-account clients
 │   ├── http.mjs              # JSON response and body-parsing helpers
 │   ├── telegram.mjs          # Telegram sendMessage over fetch
-│   └── validate.mjs          # Input validation and length caps
+│   ├── validate.mjs          # Input validation and length caps
+│   └── workTasks.mjs         # Work-task persistence (Sheets and demo stores)
 ├── netlify/functions/
 │   ├── create-task.mjs       # POST /api/create-task
-│   └── tasks.mjs             # GET /api/tasks
+│   ├── tasks.mjs             # GET /api/tasks
+│   └── work-tasks.mjs        # GET/POST/PATCH/DELETE /api/work-tasks
 ├── fixtures/
 │   └── tasks.demo.json       # Fictional events served in DEMO_MODE
 ├── openspec/                 # Specs and change proposals (see below)
 │   ├── config.yaml           # Workflow schema and project context
 │   ├── specs/                # Current behaviour, per capability
 │   └── changes/              # Proposed work, per change
-└── public/
-    ├── index.html            # Event creation interface and dashboard UI
-    └── app.js                # Client-side HTTP requests and DOM manipulation
+├── src/
+│   ├── App.tsx               # Routes, unlock flow, and task dashboard
+│   ├── api.ts                # Typed API and session-password helpers
+│   ├── components/
+│   │   ├── EventDetail.tsx    # Single-event layout and navigation
+│   │   ├── EventResources.tsx # Validated HTTPS resource links
+│   │   ├── EventTaskCard.tsx  # One work task: status, edit, confirmed delete
+│   │   ├── TaskCard.tsx       # Dashboard event card, links to /events/:id
+│   │   ├── TaskStatusGroup.tsx # One status heading and its work tasks
+│   │   └── WorkTaskForm.tsx   # Create and edit form for a work task
+│   ├── events/
+│   │   ├── eventSource.ts     # The only task-to-event mapping (swap point)
+│   │   ├── groupTasks.ts      # Groups work tasks by status
+│   │   └── workTasks.ts       # Event association and work-task controller types
+│   ├── lib/                   # safeUrl and date formatting helpers
+│   ├── main.tsx              # React entry point
+│   ├── pages/
+│   │   ├── EventPage.tsx      # /events/:eventId states and detail
+│   └── TaskCreatePage.tsx # Event-task creation route
+│   ├── styles.css            # Tailwind entry point and global base styles
+│   └── types.ts              # Shared frontend data contracts
+├── scripts/
+│   └── diagnostics/          # Hand-run integration diagnostics
+│       ├── debug-google.mjs
+│       ├── test-create-task.mjs
+│       └── test-sheet-write.mjs
+├── index.html                # Vite HTML entry point
+└── tsconfig.json             # Strict TypeScript configuration
 ```
+
+Run `npm test` for the Vitest suite and `npm run build` for the type check and
+production build. The event view lives at `/events/:eventId`. The task API has no
+separate event identifier, so `src/events/eventSource.ts` treats each task row as
+one event keyed by its immutable `taskId`, and that value is the event ID work
+tasks reference. Only that file needs to change when a dedicated event identifier
+exists. Work tasks are matched to an event by exact ID, never by name.
+
+Portal components use Tailwind utility classes in their JSX. Global styles and the
+Tailwind theme live in `src/styles.css`; Vite loads Tailwind through its plugin.
 
 ---
 
@@ -94,7 +140,7 @@ wds-ops-portal/
 
 * **Node.js:** `v20` or higher (Netlify builds on v22)
 * **npm:** `v9.x` or higher
-* **Netlify CLI:** `npm install -g netlify-cli`
+* **Netlify CLI:** Installed locally with `npm install` from the project dependencies.
 * **Google Cloud Project:** Enabled **Google Sheets API** and **Google Drive API**
 * **Google Service Account:** Generated key file (`JSON`) with **Editor** permissions granted to:
   * Target Google Sheet
@@ -126,14 +172,13 @@ WDS_INTRO_DOC_ID="1XyZ987654321_ABCdefGHIjklmnOPQRstUVwx"
 TELEGRAM_BOT_TOKEN="123456789:ABCdefGhIJKlmNoPQRsTUVwxyZ-1234567"
 TELEGRAM_CHAT_ID="-1001234567890"
 
-# Shared portal password (minimum 12 characters).
-# The API refuses every request if this is unset or too short.
+# Shared portal password for real integrations.
 PORTAL_PASSWORD="generate-a-long-random-value"
 
 # Demo mode: serve fictional fixtures, skip the password, call nothing external.
 # Set to 1 for local development without credentials. NEVER set it in the
 # Netlify production context — the API returns 503 to everything if you do.
-DEMO_MODE=0
+DEMO_MODE=1
 ```
 
 > ⚠️ **Strict Rule:** Never commit the `.env` file or raw JSON Service Account credentials to version control. Ensure `.gitignore` remains intact.
@@ -146,7 +191,6 @@ DEMO_MODE=0
 git clone https://github.com/Women-Devs-SG/volunteer-portal.git
 cd volunteer-portal
 npm install
-npm install -g netlify-cli    # once
 cp .env.example .env          # ships with DEMO_MODE=1 already set
 npm run dev                   # http://localhost:8888
 ```
@@ -158,7 +202,8 @@ from [`fixtures/tasks.demo.json`](fixtures/tasks.demo.json), and you can create 
 In demo mode nothing leaves your machine: no Google Sheet is read or written, no
 Drive folder is created, no Telegram message is sent. Tasks you create are appended
 to a scratch file in your system temp directory (`wds-portal-demo-tasks.json`) —
-delete it to reset the demo to just the fixtures. Creating tasks works when you run
+delete it to reset the demo to just the fixtures. Work tasks go to a second scratch
+file, `wds-portal-demo-work-tasks.json`, in the same directory. Creating tasks works when you run
 the portal locally; a demo deployed to a preview URL is read-only and says so,
 because each deployed function has its own container and cannot share that file. Everything else is the real thing —
 the same validation rules, status codes, and response shapes — so it is a faithful
@@ -169,7 +214,7 @@ in the rest, then follow the procedure below.
 
 ---
 
-## Local Setup & Execution Procedure
+## Local Setup With Real Integrations
 
 1. **Clone repository:**
    ```bash
@@ -182,12 +227,12 @@ in the rest, then follow the procedure below.
    npm install
    ```
 
-3. **Validate configuration:**
-   Ensure `.env` exists and contains valid IDs and RSA keys.
+3. **Configure the real integration:**
+   Set `DEMO_MODE=0`, then ensure `.env` contains the required Google IDs, RSA
+   key, portal password, and any optional Telegram values.
 
 4. **Launch application:**
    ```bash
-   npm install -g netlify-cli   # once
    npm run dev
    ```
 
@@ -200,9 +245,12 @@ See [DEPLOYMENT.md](DEPLOYMENT.md) for deploying to Netlify.
 
 ## API Specifications
 
-Both endpoints require an `X-Portal-Password` header matching `PORTAL_PASSWORD`.
-Requests without it return `401`; if the variable is unset or under 12
-characters the API returns `503` and refuses all traffic.
+In normal operation, every endpoint requires an `X-Portal-Password` header matching
+`PORTAL_PASSWORD`. Requests without it return `401`. If `PORTAL_PASSWORD` is missing
+or invalid, the API returns `503` and refuses all traffic. Local demo mode does not
+require real credentials or make external calls. Demo mode is deliberately refused
+in Netlify's production context so fictional data cannot be presented as live
+volunteer data.
 
 ### `POST /api/create-task`
 Executes full automation sequence (Drive creation, template copy, GSheet log, Telegram notification).
@@ -212,8 +260,8 @@ Executes full automation sequence (Drive creation, template copy, GSheet log, Te
   {
     "taskName": "WDS Tech Workshop 2026",
     "eventDate": "2026-09-15",
-    "location": "Hall B",
-    "description": "Hands-on tech workshop focusing on developer tooling.",
+    "eventLocation": "Hall B",
+    "eventOneLiner": "Hands-on tech workshop focusing on developer tooling.",
     "formUrl": "https://forms.google.com/sample"
   }
   ```
@@ -240,8 +288,8 @@ Retrieves logged task entries from the `Tasks` sheet tab.
         "taskId": "TASK-1772421389000",
         "taskName": "WDS Tech Workshop 2026",
         "eventDate": "2026-09-15",
-        "location": "Hall B",
-        "description": "Hands-on tech workshop focusing on developer tooling.",
+        "eventLocation": "Hall B",
+        "eventOneLiner": "Hands-on tech workshop focusing on developer tooling.",
         "status": "Pending",
         "driveUrl": "https://drive.google.com/...",
         "qrUrl": "https://api.qrserver.com/...",
@@ -253,19 +301,42 @@ Retrieves logged task entries from the `Tasks` sheet tab.
 
 ---
 
+### `/api/work-tasks`
+Manages work tasks for an event. Event records on the `Tasks` tab are never read as
+work tasks. Work tasks persist on a `WorkTasks` tab of the same spreadsheet; create
+the tab with a header row and columns `workTaskId`, `eventId`, `title`,
+`description`, `assignee`, `dueDate`, `status`, `createdAt`, `updatedAt` (A:I).
+Every authenticated caller may use every method, and responses use the same
+`{ "status": "success" | "error" }` envelope.
+
+| Method | Request | Result |
+| --- | --- | --- |
+| `GET` | `?eventId=<taskId>` | `200` with `workTasks` for that event only |
+| `POST` | `{ "eventId", "title", "description?", "assignee?", "dueDate?" }` | `201` with `workTask`; `404` if the event does not exist |
+| `PATCH` | `{ "workTaskId", "title?", "description?", "assignee?", "dueDate?", "status?" }` | `200` with the updated `workTask`; `404` if missing |
+| `DELETE` | `?id=<workTaskId>` | `200`; `404` if missing |
+
+`title` is required (120 characters). `description` is capped at 1000 characters,
+`assignee` at 80, and `dueDate` is `YYYY-MM-DD`. `status` is one of `To do`,
+`In progress` or `Done`; new tasks start as `To do`. Invalid input returns `400`,
+a Sheets failure returns `502`, and in a shared demo deployment the mutations
+return `403` because the demo store is read-only there.
+
+---
+
 ## Diagnostic Scripts
 
-Three hand-run scripts sit at the repository root. They are not part of the test
-suite, nothing imports them, and Netlify never deploys them — only `public/` is
-published. Each one loads `.env`, so fill it in first.
+Three hand-run scripts live in `scripts/diagnostics/`. They are not part of the test
+suite, nothing imports them, and Netlify never deploys them—the Vite-generated
+`dist/` directory is published. Each script loads `.env`, so fill it in first.
 
 | Script | What it does | Touches live data |
 | --- | --- | --- |
-| `node debug-google.mjs` | Checks the service account can reach `GOOGLE_SHEET_ID` and `GOOGLE_DRIVE_PARENT_FOLDER_ID`. Read-only. | No |
-| `node test-sheet-write.mjs` | Appends one literal `TEST`/`DEBUG` row to the `Tasks` tab. | **Yes** — writes a row you must delete by hand |
-| `node test-create-task.mjs` | Posts a task through a running `npm run dev` server, end to end. | **Yes** — creates a Drive folder, a Sheet row, and a Telegram message |
+| `node scripts/diagnostics/debug-google.mjs` | Checks the service account can reach `GOOGLE_SHEET_ID` and `GOOGLE_DRIVE_PARENT_FOLDER_ID`. Read-only. | No |
+| `node scripts/diagnostics/test-sheet-write.mjs` | Appends one literal `TEST`/`DEBUG` row to the `Tasks` tab. | **Yes** — writes a row you must delete by hand |
+| `node scripts/diagnostics/test-create-task.mjs` | Posts a task through a running `npm run dev` server, end to end. | **Yes** in real mode — creates a Drive folder, a Sheet row, and a Telegram message |
 
-`test-create-task.mjs` needs `npm run dev` running in another terminal. It reads
+`scripts/diagnostics/test-create-task.mjs` needs `npm run dev` running in another terminal. It reads
 `PORTAL_PASSWORD` from `.env` and sends it as `X-Portal-Password`; without it the
 API answers `401`. Override the target with `PORTAL_URL` to point at a deployed
 site instead of `http://localhost:8888`.

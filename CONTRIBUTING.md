@@ -14,7 +14,6 @@ with a demo mode instead:
 
 ```bash
 npm install
-npm install -g netlify-cli    # once
 cp .env.example .env          # DEMO_MODE=1 is already set
 npm run dev                   # http://localhost:8888
 ```
@@ -23,7 +22,7 @@ Type any password at the unlock screen. You get five fictional events from
 [`fixtures/tasks.demo.json`](fixtures/tasks.demo.json) and can create more. No Google
 or Telegram call is made. Tasks you create land in `wds-portal-demo-tasks.json` in
 your system temp directory — the two endpoints are separate functions and cannot
-share memory, so they share that file instead. Delete it to reset the demo.
+share memory, so they share that file instead. Work tasks go to `wds-portal-demo-work-tasks.json` beside it. Delete both to reset the demo.
 
 That file only works because both functions run on your machine. A demo deployed to
 a preview URL is read-only: it serves the fixtures and tells you so when you submit,
@@ -78,12 +77,15 @@ folder. Just open a PR.
 ```bash
 npx @fission-ai/openspec@latest validate --all --strict
 node --check netlify/functions/create-task.mjs    # and any file you touched
+npm test
+npm run build
 npm audit --omit=dev
 ```
 
-There is no test framework. `debug-google.mjs` and the `test-*.mjs` scripts at the
-root are hand-run diagnostics that need real credentials, not a suite — don't expect
-them to run in demo mode.
+`npm test` runs the Vitest frontend suite. `scripts/diagnostics/debug-google.mjs`
+and the `scripts/diagnostics/test-*.mjs` scripts are hand-run diagnostics, not part
+of it.
+The Google diagnostics need real credentials; don't run them in demo mode.
 
 Conventions the code follows: ESM `import` only, two-space indent, single quotes,
 semicolons. Comments explain *why*, not *what*, and are sparse. Match the file you
